@@ -104,6 +104,30 @@ main{max-width:640px;margin:0 auto;padding:18px 16px 8px;display:flex;flex-direc
   border-radius:9px;padding:8px 12px;font-weight:700;font-size:12.5px}
 .note{font-size:12.5px;color:var(--soft);line-height:1.8}
 footer{text-align:center;color:var(--soft);font-size:12px;padding:14px;letter-spacing:.1em}
+
+.user-card.studying{border-color:transparent;
+  background:linear-gradient(var(--surface),var(--surface)) padding-box,
+  linear-gradient(115deg,#f5c542,#ff8a5c,#e86a92,#f5c542) border-box;
+  border:2.5px solid transparent;background-size:auto,220% 100%;
+  animation:studyGlow 2.6s ease-in-out infinite;box-shadow:0 10px 30px rgba(245,164,66,.35)}
+@keyframes studyGlow{0%{background-position:0 0,120% 0}50%{background-position:0 0,0 0}100%{background-position:0 0,-120% 0}}
+.user-card.paused{opacity:.75}
+.user-card .flame{position:absolute;top:10px;right:12px;font-size:20px;animation:flameBob 1s ease-in-out infinite}
+@keyframes flameBob{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-3px) scale(1.12)}}
+.user-card.studying .avatar{animation:avaPulse 1.6s ease-in-out infinite}
+@keyframes avaPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
+@media (prefers-reduced-motion:reduce){.user-card.studying,.user-card .flame,.user-card.studying .avatar{animation:none}}
+.edit-row{display:flex;gap:8px;margin-top:4px}
+.edit-row input{flex:1;min-width:0;border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;
+  font-size:15px;background:var(--surface);color:var(--ink);font-family:inherit}
+.add-btn{flex:0 0 auto;border:none;border-radius:12px;padding:12px 18px;background:var(--ink);color:var(--bg);
+  font-weight:800;font-size:14px}
+.my-subjects{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.my-chip{display:inline-flex;align-items:center;gap:7px;border:1.5px solid var(--line);border-radius:999px;
+  padding:7px 8px 7px 14px;font-size:13.5px;font-weight:700;background:var(--surface2)}
+.my-chip button{border:none;background:var(--surface);color:var(--soft);width:22px;height:22px;border-radius:50%;
+  font-size:13px;line-height:1;padding:0}
+.edit-label{font-size:13px;color:var(--soft);font-weight:700;margin:16px 0 8px}
 .updated{text-align:right;font-size:11.5px;color:var(--soft);margin-top:-6px}
 </style>
 </head>
@@ -129,6 +153,12 @@ footer{text-align:center;color:var(--soft);font-size:12px;padding:14px;letter-sp
       </div>
     </div>
     <div class="chips" id="subjectChips"></div>
+    <div class="edit-label" id="editLabel">勉強内容を編集</div>
+    <div class="edit-row">
+      <input type="text" id="newSubject" placeholder="例：数学、英語、読書" maxlength="20">
+      <button type="button" class="add-btn" id="addSubjectBtn">追加</button>
+    </div>
+    <div class="my-subjects" id="mySubjects"></div>
     <div class="elapsed" id="elapsed" hidden></div>
     <button type="button" class="big-btn start" id="mainBtn">勉強スタート</button>
     <div class="sub-row">
@@ -180,14 +210,18 @@ footer{text-align:center;color:var(--soft);font-size:12px;padding:14px;letter-sp
 var CSV_URL = "https://docs.google.com/spreadsheets/d/1znpwAzr9SHWxNPbXaznVqD-sSQZ_0R7wl35nrAan6a4/gviz/tq?tqx=out:csv&gid=651059330";
 var USERS = { A:{name:"Aさん", color:"var(--a)", hex:"#0d9d7a"},
               B:{name:"Bさん", color:"var(--b)", hex:"#e86a92"} };
-var SUBJECTS = ["計画","環境・設備","法規","構造","施工","修論","英語","読書","その他"];
-var SUBJECT_COLORS = {"計画":"#0d9d7a","環境・設備":"#2f9e6e","法規":"#e8a13a","構造":"#2f5fd0",
-  "施工":"#8a5fd0","修論":"#d14d79","英語":"#3aa6c9","読書":"#b08968","その他":"#94a3b8"};
+var PALETTE = ["#0d9d7a","#e86a92","#2f5fd0","#e8a13a","#8a5fd0","#3aa6c9","#d14d79","#2f9e6e","#b08968","#64748b"];
+function subjectColor(name){
+  var h=0; for(var i=0;i<name.length;i++) h=(h*31+name.charCodeAt(i))>>>0;
+  return PALETTE[h%PALETTE.length];
+}
+var subjectsByUser = {A:[], B:[]};
+var pendingSubjects = {};
 
 var params = new URLSearchParams(location.search);
 var owner = localStorage.getItem("study-owner") || "A";
 if (params.get("user") && USERS[params.get("user")]) owner = params.get("user");
-var subject = localStorage.getItem("study-subject") || SUBJECTS[0];
+var subject = localStorage.getItem("study-subject-"+owner) || "";
 if (params.get("subject")) subject = params.get("subject");
 
 var sessions = {A:[], B:[]};   // finalized
@@ -226,13 +260,13 @@ function parseCsv(text){
 }
 
 function aggregate(events){
-  sessions={A:[],B:[]}; open={A:null,B:null};
+  sessions={A:[],B:[]}; open={A:null,B:null}; subjectsByUser={A:[],B:[]};
   events.sort(function(x,y){return x.t-y.t});
   events.forEach(function(ev){
     var u=ev.user; if(!USERS[u]) return;
     var o=open[u];
     if(ev.action==="start"){
-      if(!o) open[u]={subject:ev.subject||"その他",segments:[],runningSince:ev.t,startedAt:ev.t};
+      if(!o) open[u]={subject:ev.subject||"未設定",segments:[],runningSince:ev.t,startedAt:ev.t};
     }else if(ev.action==="pause"){
       if(o&&o.runningSince){o.segments.push([o.runningSince,ev.t]);o.runningSince=null}
     }else if(ev.action==="resume"){
@@ -251,9 +285,17 @@ function aggregate(events){
         var last=sessions[u][sessions[u].length-1];
         if(ev.t-last.endedAt<15*60000) last.subject=ev.subject;
       }
+    }else if(ev.action==="subjects"){
+      try{ var arr=JSON.parse(ev.subject); if(Array.isArray(arr)) subjectsByUser[u]=arr.filter(function(x){return typeof x==="string"&&x}); }catch(e){}
     }else if(ev.action==="cancel"){
       if(o) open[u]=null; else sessions[u].pop();
     }
+  });
+}
+function applyPending(){
+  ["A","B"].forEach(function(u){
+    var p=pendingSubjects[u];
+    if(p && Date.now()-p.at<90000) subjectsByUser[u]=p.list;
   });
 }
 function openSegments(u, now){
@@ -282,11 +324,17 @@ function render(){
     var o=open[u];
     var todayMs=totalBetween(u,today,now,now);
     var weekMs=totalBetween(u,today-6*86400000,now,now);
-    var status, cls="";
-    if(o&&o.runningSince){ status="勉強中 ・ "+o.subject; cls="on" }
-    else if(o){ status="一時停止中 ・ "+o.subject; cls="on" }
+    var status, cls="", flame="";
+    if(o&&o.runningSince){
+      var segs0=openSegments(u,now);
+      var tot0=segs0.reduce(function(a,x){return a+(x[1]-x[0])},0);
+      flame = tot0>=2*3600000 ? "⚡🔥" : tot0>=3600000 ? "🔥🔥" : "🔥";
+      status="勉強中 ・ "+o.subject; cls="on";
+    }
+    else if(o){ status="⏸ 一時停止中 ・ "+o.subject; cls="on"; flame="💤" }
     else status="まだ開始していません";
-    html+='<div class="user-card'+(o?" studying":"")+'" style="--uc:'+USERS[u].color+'">'
+    html+='<div class="user-card'+(o?(o.runningSince?" studying":" paused"):"")+'" style="--uc:'+USERS[u].color+'">'
+      +(flame?'<div class="flame">'+flame+'</div>':"")
       +'<div class="avatar">'+u+'</div><div class="uname">'+USERS[u].name+'</div>'
       +'<div class="ustatus '+cls+'">'+status+'</div>'
       +'<div class="utoday">今日</div><div class="utime">'+fmtDur(todayMs)+'</div>'
@@ -298,9 +346,21 @@ function render(){
   document.querySelectorAll("#ownerSeg button").forEach(function(b){
     b.classList.toggle("sel", b.dataset.user===owner);
   });
-  document.getElementById("subjectChips").innerHTML=SUBJECTS.map(function(s){
-    return '<button type="button" class="chip'+(s===subject?" sel":"")+'" data-subject="'+s+'">'+s+"</button>";
-  }).join("");
+  var myList=subjectsByUser[owner]||[];
+  if(subject && myList.indexOf(subject)<0 && !open[owner]) subject=myList[0]||"";
+  document.getElementById("subjectChips").innerHTML = myList.length ? myList.map(function(s){
+    return '<button type="button" class="chip'+(s===subject?" sel":"")+'" data-subject="'+s+'">'
+      +'<span style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:'
+      +subjectColor(s)+'"></span>'+s+"</button>";
+  }).join("") : '<span class="note">'+USERS[owner].name+'の勉強内容はまだありません。下で追加してください。</span>';
+  document.getElementById("editLabel").textContent=USERS[owner].name+"の勉強内容を編集";
+  var sig=owner+"|"+myList.join(",");
+  if(render._subjSig!==sig){
+    render._subjSig=sig;
+    document.getElementById("mySubjects").innerHTML=myList.map(function(s){
+      return '<span class="my-chip">'+s+'<button type="button" data-del="'+s+'" aria-label="削除">×</button></span>';
+    }).join("");
+  }
 
   // main button / elapsed
   var o=open[owner], btn=document.getElementById("mainBtn"),
@@ -317,7 +377,7 @@ function render(){
   }else{
     el.hidden=true;
     btn.className="big-btn start";
-    btn.innerHTML="勉強スタート<small>"+USERS[owner].name+" ・ "+subject+"</small>";
+    btn.innerHTML="勉強スタート<small>"+USERS[owner].name+" ・ "+(subject||"未設定")+"</small>";
     pauseBtn.hidden=true;
   }
 
@@ -366,7 +426,7 @@ function render(){
     keys.forEach(function(k){
       bh+='<div class="subj-row"><span class="sn">'+k+'</span>'
         +'<span class="subj-track"><span class="subj-fill" style="display:block;width:'
-        +(by[k]/mx*100)+'%;background:'+(SUBJECT_COLORS[k]||"#94a3b8")+'"></span></span>'
+        +(by[k]/mx*100)+'%;background:'+subjectColor(k)+'"></span></span>'
         +'<span class="st">'+fmtDur(by[k])+"</span></div>";
     });
   });
@@ -391,7 +451,7 @@ function render(){
       +(it.endedAt?" 〜 "+pad(new Date(it.endedAt).getHours())+":"+pad(new Date(it.endedAt).getMinutes()):" 〜");
     return '<div class="tl-item"><div class="tl-ava" style="background:'+USERS[it.u].color+'">'+it.u+"</div>"
       +'<div class="tl-body"><div class="tl-top">'+USERS[it.u].name+" ・ "+it.subject
-      +(it.live?'<span class="live">勉強中</span>':"")+'</div>'
+      +(it.live?'<span class="live">🔥 勉強中</span>':"")+'</div>'
       +'<div class="tl-sub">'+when+"</div></div>"
       +'<div class="tl-dur">'+fmtDur(it.total)+"</div></div>";
   }).join("") : '<div class="empty">まだ記録がありません。<br>勉強スタートを押すとここに表示されます。</div>';
@@ -414,7 +474,7 @@ function loadData(){
         events.push({t:t.getTime(),user:(r[1]||"").trim(),action:(r[2]||"").trim(),
           subject:(r[3]||"").trim()});
       }
-      aggregate(events); lastLoad=Date.now(); render();
+      aggregate(events); applyPending(); lastLoad=Date.now(); render();
     })
     .catch(function(){ render(); });
 }
@@ -456,13 +516,41 @@ function showBanner(action, user, subj){
 
 document.getElementById("ownerSeg").addEventListener("click",function(e){
   var b=e.target.closest("button"); if(!b) return;
-  owner=b.dataset.user; localStorage.setItem("study-owner",owner); render();
+  owner=b.dataset.user; localStorage.setItem("study-owner",owner);
+  subject=localStorage.getItem("study-subject-"+owner)||""; render();
 });
 document.getElementById("subjectChips").addEventListener("click",function(e){
   var b=e.target.closest("button"); if(!b) return;
-  subject=b.dataset.subject; localStorage.setItem("study-subject",subject);
+  subject=b.dataset.subject; localStorage.setItem("study-subject-"+owner,subject);
   if(open[owner]){ record(owner,"subject",subject); setTimeout(loadData,2500); }
   render();
+});
+function saveSubjects(list){
+  subjectsByUser[owner]=list;
+  pendingSubjects[owner]={list:list,at:Date.now()};
+  record(owner,"subjects",JSON.stringify(list));
+  setTimeout(loadData,2500); setTimeout(loadData,6000);
+  render();
+}
+function addSubject(){
+  var input=document.getElementById("newSubject");
+  var name=input.value.trim().replace(/[<>"']/g,"");
+  if(!name) return;
+  var list=(subjectsByUser[owner]||[]).slice();
+  if(list.indexOf(name)>=0){ input.value=""; return; }
+  list.push(name); input.value="";
+  if(!subject){ subject=name; localStorage.setItem("study-subject-"+owner,name); }
+  saveSubjects(list);
+}
+document.getElementById("addSubjectBtn").addEventListener("click",addSubject);
+document.getElementById("newSubject").addEventListener("keydown",function(e){
+  if(e.key==="Enter"){ e.preventDefault(); addSubject(); }
+});
+document.getElementById("mySubjects").addEventListener("click",function(e){
+  var b=e.target.closest("button[data-del]"); if(!b) return;
+  var list=(subjectsByUser[owner]||[]).filter(function(x){return x!==b.dataset.del});
+  if(subject===b.dataset.del) subject=list[0]||"";
+  saveSubjects(list);
 });
 document.getElementById("mainBtn").addEventListener("click",function(){
   if(open[owner]){ record(owner,"end",""); showBanner("end",owner,""); }
