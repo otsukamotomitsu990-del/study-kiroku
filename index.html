@@ -495,12 +495,40 @@ function notifyPartner(user, action, subj, durMs){
       .catch(function(){});
   }catch(e){}
 }
+var OWN_TOPICS={A:"study-a-"+"odubbjizzy3j4jn7989f", B:"study-b-"+"t4g2bxp1lny5iad2t00w"};
+function scheduleElapsed(user){
+  if(!OWN_TOPICS[user] || !window.fetch) return;
+  for(var n=1;n<=12;n++){
+    (function(n){
+      try{
+        fetch("https://ntfy.sh/",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({topic:OWN_TOPICS[user],title:"勉強記録",
+            message:"勉強開始から"+n+"時間経過しました。終了の押し忘れに注意",
+            priority:4,tags:["alarm_clock"],delay:n+"h",
+            sequence_id:"elapsed-"+user+"-"+n,
+            click:"https://otsukamotomitsu990-del.github.io/study-kiroku/?user="+user})})
+          .catch(function(){});
+      }catch(e){}
+    })(n);
+  }
+}
+function cancelElapsed(user){
+  if(!OWN_TOPICS[user] || !window.fetch) return;
+  for(var n=1;n<=12;n++){
+    try{
+      fetch("https://ntfy.sh/"+OWN_TOPICS[user]+"/elapsed-"+user+"-"+n,{method:"DELETE"})
+        .catch(function(){});
+    }catch(e){}
+  }
+}
 function record(user, action, subj, durMs){
   document.getElementById("fUser").value=user;
   document.getElementById("fAction").value=action;
   document.getElementById("fSubject").value=subj||"";
   document.getElementById("recordForm").submit();
   if(action==="start"||action==="end") notifyPartner(user, action, subj, durMs);
+  if(action==="start") scheduleElapsed(user);
+  if(action==="end"||action==="cancel") cancelElapsed(user);
 }
 function showBanner(action, user, subj){
   var b=document.getElementById("banner"); b.hidden=false;
