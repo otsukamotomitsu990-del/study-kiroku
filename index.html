@@ -479,11 +479,24 @@ function loadData(){
     .catch(function(){ render(); });
 }
 
+function notifyPartner(user, subj){
+  var topics={A:"study-b-"+"t4g2bxp1lny5iad2t00w", B:"study-a-"+"odubbjizzy3j4jn7989f"};
+  if(!topics[user] || !window.fetch) return;
+  try{
+    fetch("https://ntfy.sh/",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({topic:topics[user],title:"勉強記録",
+        message:USERS[user].name+"が勉強を始めました"+(subj?"（"+subj+"）":""),
+        priority:4,tags:["fire"],
+        click:"https://otsukamotomitsu990-del.github.io/study-kiroku/"})})
+      .catch(function(){});
+  }catch(e){}
+}
 function record(user, action, subj){
   document.getElementById("fUser").value=user;
   document.getElementById("fAction").value=action;
   document.getElementById("fSubject").value=subj||"";
   document.getElementById("recordForm").submit();
+  if(action==="start") notifyPartner(user, subj);
 }
 function showBanner(action, user, subj){
   var b=document.getElementById("banner"); b.hidden=false;
