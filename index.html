@@ -479,61 +479,64 @@ function loadData(){
     .catch(function(){ render(); });
 }
 
-function ntfySend(topic, params, message){
-  // クエリ文字列渡し＋text/plain本文で事前確認（プリフライト）を無くし、
-  // ページを閉じても送信が続くsendBeaconを優先する（NFCタップ直後の送信落ち対策）
-  var qs=Object.keys(params).map(function(k){
-    return encodeURIComponent(k)+"="+encodeURIComponent(params[k]);
-  }).join("&");
-  var url="https://ntfy.sh/"+topic+"?"+qs;
+function relayPost(payload){
+  // Discord Webhook URLは公開ページに載せず、Apps Script中継の中に隠す。
+  // text/plain本文で事前確認（プリフライト）を無くし、ページを閉じても
+  // 送信が続くsendBeaconを優先する（NFCタップ直後の送信落ち対策）
+  var url="https://script.google.com/macros/s/AKfycbxuwxiFdD7gvIGaOpjRa8HdC8AxBNB2oURrgftVvzlOWF3ClC1bRL1qu0gU6bw5xXg7/exec";
+  payload.key=("mcqTe25Ug20q4gdm"+"LlmwvfXDlKoKx01r");
+  var body=JSON.stringify(payload);
   try{
     if(navigator.sendBeacon &&
-       navigator.sendBeacon(url,new Blob([message],{type:"text/plain;charset=UTF-8"}))) return;
+       navigator.sendBeacon(url,new Blob([body],{type:"text/plain;charset=UTF-8"}))) return;
   }catch(e){}
   try{
-    fetch(url,{method:"POST",headers:{"Content-Type":"text/plain;charset=UTF-8"},
-      body:message,keepalive:true}).catch(function(){});
+    fetch(url,{method:"POST",mode:"no-cors",
+      headers:{"Content-Type":"text/plain;charset=UTF-8"},
+      body:body,keepalive:true}).catch(function(){});
   }catch(e){}
 }
+function relaySend(channel, message, username){
+  relayPost({channel:channel,message:message,username:username});
+}
+// 1時間ごとの経過通知は中継側の予約キューで送る（ページを閉じても届く）。
+// 予約IDはユーザーごとに固定し、再開・再開始では上書きして数え直す。
+// 本文の{hours}は中継が送信回数（1,2,3…）に置き換える。最大24回まで。
+function scheduleElapsed(user, subj, resumed){
+  var detail=[];
+  if(subj) detail.push(subj);
+  detail.push((resumed?"再開":"開始")+"から{hours}時間");
+  relayPost({action:"schedule",id:"study-"+user,channel:"study",
+    message:"⏰ "+USERS[user].name+"が勉強中です（"+detail.join("・")+"）"
+      +"\nhttps://otsukamotomitsu990-del.github.io/study-kiroku/",
+    username:"勉強記録",
+    sendAt:Date.now()+3600000,repeatMs:3600000,maxCount:24});
+}
+function cancelElapsed(user){
+  relayPost({action:"cancel",id:"study-"+user});
+}
 function notifyPartner(user, action, subj, durMs){
-  var topics={A:"study-b-"+"t4g2bxp1lny5iad2t00w", B:"study-a-"+"odubbjizzy3j4jn7989f"};
-  if(!topics[user]) return;
+  // 開始・終了をDiscordの勉強記録チャンネルへ送る。
+  // 開始で1時間ごとの経過通知を予約し、終了で取り消す
   var detail=[];
   if(subj) detail.push(subj);
   if(action==="end" && durMs>0) detail.push(fmtDur(durMs));
-  var message=USERS[user].name+(action==="start"?"が勉強を始めました":"が勉強を終了しました")
-    +(detail.length?"（"+detail.join("・")+"）":"");
-  ntfySend(topics[user],{title:"勉強記録",priority:4,
-    tags:action==="start"?"fire":"checkered_flag",
-    click:"https://otsukamotomitsu990-del.github.io/study-kiroku/"},message);
+  var message=(action==="start"?"🔥 ":"🏁 ")+USERS[user].name
+    +(action==="start"?"が勉強を始めました":"が勉強を終了しました")
+    +(detail.length?"（"+detail.join("・")+"）":"")
+    +"\nhttps://otsukamotomitsu990-del.github.io/study-kiroku/";
+  relaySend("study", message, "勉強記録");
+  if(action==="start") scheduleElapsed(user, subj, false);
+  else cancelElapsed(user);
 }
-var OWN_TOPICS={A:"study-a-"+"odubbjizzy3j4jn7989f", B:"study-b-"+"t4g2bxp1lny5iad2t00w"};
-function scheduleElapsed(user){
-  if(!OWN_TOPICS[user]) return;
-  for(var n=1;n<=12;n++){
-    ntfySend(OWN_TOPICS[user],{title:"勉強記録",priority:4,tags:"alarm_clock",
-      delay:n+"h",sequence_id:"elapsed-"+user+"-"+n,
-      click:"https://otsukamotomitsu990-del.github.io/study-kiroku/?user="+user},
-      "勉強開始から"+n+"時間経過しました。終了の押し忘れに注意");
-  }
-}
-function cancelElapsed(user){
-  if(!OWN_TOPICS[user] || !window.fetch) return;
-  for(var n=1;n<=12;n++){
-    try{
-      fetch("https://ntfy.sh/"+OWN_TOPICS[user]+"/elapsed-"+user+"-"+n,
-        {method:"DELETE",keepalive:true}).catch(function(){});
-    }catch(e){}
-  }
-}
-function record(user, action, subj, durMs){
+function record(user, action, subj, durMs, notifySubj){
   document.getElementById("fUser").value=user;
   document.getElementById("fAction").value=action;
   document.getElementById("fSubject").value=subj||"";
   document.getElementById("recordForm").submit();
   if(action==="start"||action==="end") notifyPartner(user, action, subj, durMs);
-  if(action==="start") scheduleElapsed(user);
-  if(action==="end"||action==="cancel") cancelElapsed(user);
+  else if(action==="pause"||action==="cancel") cancelElapsed(user);
+  else if(action==="resume") scheduleElapsed(user, notifySubj||subj, true);
 }
 function showBanner(action, user, subj){
   var b=document.getElementById("banner"); b.hidden=false;
@@ -613,7 +616,7 @@ document.getElementById("mainBtn").addEventListener("click",function(){
 });
 document.getElementById("pauseBtn").addEventListener("click",function(){
   var o=open[owner]; if(!o) return;
-  record(owner, o.runningSince?"pause":"resume","");
+  record(owner, o.runningSince?"pause":"resume","",0,o.subject);
   // シート反映まで数分かかるため、表示と次のタップ判定を先に切り替える
   // （切り替えないと連打でpauseが何度も記録される）
   o.runningSince=o.runningSince?null:Date.now();
